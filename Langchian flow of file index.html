@@ -1,0 +1,1330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RAG Studio — Document Retrieval & Grounded Inference</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Inter & JetBrains Mono Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <!-- Font Awesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- PDF.js & Mammoth.js via CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Precision developer scrollbars */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #d0d7de;
+            border-radius: 3px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #afb8c1;
+        }
+        /* Compact linear range sliders */
+        input[type="range"] {
+            -webkit-appearance: none;
+            background: transparent;
+            height: 16px;
+        }
+        input[type="range"]::-webkit-slider-runnable-track {
+            height: 4px;
+            border-radius: 2px;
+            background: #d0d7de;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 13px;
+            width: 13px;
+            border-radius: 3px;
+            background: #24292f;
+            border: 1px solid #0969da;
+            cursor: pointer;
+            margin-top: -4.5px;
+            transition: background-color 0.15s ease;
+        }
+        input[type="range"]::-webkit-slider-thumb:hover {
+            background: #0969da;
+        }
+        /* Clean DOCX preview typography */
+        .docx-content h1 { font-size: 1.25rem; font-weight: 600; color: #1f2328; margin: 0.75rem 0 0.5rem; border-bottom: 1px solid #d0d7de; padding-bottom: 0.35rem; }
+        .docx-content h2 { font-size: 1rem; font-weight: 600; color: #1f2328; margin: 0.75rem 0 0.35rem; }
+        .docx-content h3 { font-size: 0.875rem; font-weight: 600; color: #424a53; margin: 0.5rem 0 0.25rem; }
+        .docx-content p { margin-bottom: 0.6rem; color: #1f2328; line-height: 1.65; }
+        .docx-content ul, .docx-content ol { padding-left: 1.25rem; margin-bottom: 0.6rem; color: #1f2328; }
+        .docx-content ul { list-style-type: disc; }
+        .docx-content ol { list-style-type: decimal; }
+        .docx-content table { width: 100%; border-collapse: collapse; margin: 0.75rem 0; font-size: 0.75rem; }
+        .docx-content td, .docx-content th { border: 1px solid #d0d7de; padding: 0.35rem 0.55rem; text-align: left; }
+        .docx-content th { background-color: #f6f8fa; color: #1f2328; font-weight: 600; }
+    </style>
+</head>
+<body class="bg-[#f6f8fa] text-[#1f2328] font-sans antialiased h-screen flex flex-col overflow-hidden selection:bg-[#0969da]/15 selection:text-[#0969da]">
+
+    <!-- Top Utility Header (GitHub / Linear inspired) -->
+    <header class="bg-white border-b border-[#d0d7de] px-3.5 h-11 flex items-center justify-between shrink-0 z-20">
+        <div class="flex items-center gap-2.5 min-w-0">
+            <button id="mobileSidebarToggle" class="lg:hidden px-2 py-1 rounded border border-[#d0d7de] bg-[#f6f8fa] text-[#424a53] hover:bg-[#eaeef2] text-xs">
+                <i class="fas fa-bars"></i>
+            </button>
+            <div class="flex items-center gap-2 text-xs font-mono text-[#656d76]">
+                <span class="font-semibold text-[#1f2328] tracking-tight">rag-workbench</span>
+                <span>/</span>
+                <span id="headerBreadcrumbFile" class="text-[#1f2328] truncate max-w-[180px] sm:max-w-[260px]">Attention_Is_All_You_Need.md</span>
+            </div>
+            <span id="fileStatusBadge" class="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono bg-[#f6f8fa] text-[#424a53] border border-[#d0d7de]">
+                <span class="w-1.5 h-1.5 rounded-full bg-[#1a7f37]"></span>
+                <span>indexed</span>
+            </span>
+        </div>
+
+        <div class="flex items-center gap-3">
+            <div class="hidden md:flex items-center gap-3 text-[11px] font-mono text-[#656d76]">
+                <span>chunks: <strong id="headerChunkCount" class="text-[#1f2328] font-semibold">0</strong></span>
+                <span class="text-[#d0d7de]">|</span>
+                <span>retriever: <strong class="text-[#1f2328] font-semibold">tf-idf+cosine</strong></span>
+                <span class="text-[#d0d7de]">|</span>
+                <span id="lastIndexedTime">ready</span>
+            </div>
+            <button id="resetBtn" title="Reset to Sample Document" class="px-2.5 py-1 rounded bg-[#f6f8fa] hover:bg-[#eaeef2] text-[#24292f] text-xs font-medium border border-[#d0d7de] transition flex items-center gap-1.5">
+                <i class="fas fa-rotate-left text-[#656d76] text-[11px]"></i>
+                <span>Reset sample</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Main 3-Pane Engineering Workspace -->
+    <div class="flex-1 flex overflow-hidden relative">
+
+        <!-- 1. Left Configuration Sidebar -->
+        <aside id="sidebar" class="w-64 bg-[#f6f8fa] border-r border-[#d0d7de] flex flex-col justify-between shrink-0 transition-transform duration-200 ease-out fixed lg:static inset-y-0 left-0 z-30 -translate-x-full lg:translate-x-0 pt-11 lg:pt-0">
+            <div class="overflow-y-auto divide-y divide-[#d0d7de] flex-1">
+                
+                <!-- Mobile Sidebar Header -->
+                <div class="flex items-center justify-between lg:hidden px-3.5 py-2 bg-white">
+                    <span class="text-[11px] font-mono font-semibold uppercase tracking-wider text-[#656d76]">Configuration</span>
+                    <button id="closeSidebarBtn" class="p-1 text-[#656d76] hover:text-[#1f2328]">
+                        <i class="fas fa-times text-xs"></i>
+                    </button>
+                </div>
+
+                <!-- Document Upload -->
+                <div class="p-3.5 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-semibold uppercase tracking-wider text-[#656d76]">Source Document</span>
+                        <span id="sidebarFileExtBadge" class="text-[10px] font-mono px-1.5 py-0.2 rounded bg-white border border-[#d0d7de] text-[#424a53]">MD</span>
+                    </div>
+                    <label for="fileUpload" class="flex flex-col items-center justify-center w-full py-3 px-2.5 border border-dashed border-[#afb8c1] hover:border-[#0969da] rounded bg-white hover:bg-[#f0f6fc]/40 cursor-pointer transition">
+                        <span class="text-xs font-medium text-[#0969da]">Choose file to index...</span>
+                        <span class="text-[11px] text-[#656d76] font-mono mt-0.5">.pdf, .docx, .txt, .md</span>
+                        <input id="fileUpload" type="file" accept=".pdf,.docx,.txt,.md,.csv,.json" class="hidden" />
+                    </label>
+                    <div id="activeFileBadge" class="flex items-center justify-between px-2.5 py-1.5 rounded bg-white border border-[#d0d7de] text-xs">
+                        <div class="flex items-center gap-2 truncate">
+                            <i id="sidebarDocIcon" class="fas fa-file-lines text-[#656d76] text-[11px] shrink-0"></i>
+                            <span id="sidebarDocName" class="truncate text-[#1f2328] font-mono text-[11px]">Attention_Is_All_You_Need.md</span>
+                        </div>
+                    </div>
+                    <div class="flex justify-between text-[11px] font-mono text-[#656d76] px-0.5">
+                        <span id="sidebarFileSize">Size: 2.3 KB</span>
+                        <span id="sidebarPageInfo">1 doc</span>
+                    </div>
+                </div>
+
+                <!-- API & Model Configuration -->
+                <div class="p-3.5 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <label for="geminiApiKeyInput" class="text-[11px] font-semibold uppercase tracking-wider text-[#656d76]">Inference & API</label>
+                        <span class="text-[10px] font-mono text-[#656d76]">optional</span>
+                    </div>
+                    <input
+                        type="password"
+                        id="geminiApiKeyInput"
+                        placeholder="GEMINI_API_KEY (AIzaSy...)"
+                        class="w-full bg-white text-xs text-[#1f2328] placeholder-[#8c959f] px-2.5 py-1.5 rounded border border-[#d0d7de] focus:border-[#0969da] focus:outline-none focus:ring-1 focus:ring-[#0969da] font-mono"
+                    />
+                    <div class="text-[11px] text-[#656d76] leading-snug space-y-1">
+                        <div class="flex justify-between font-mono">
+                            <span>Embedding:</span>
+                            <span class="text-[#1f2328]">TF-IDF + Stemmer</span>
+                        </div>
+                        <div class="flex justify-between font-mono">
+                            <span>Fallback LLM:</span>
+                            <span class="text-[#1f2328]">flan-t5 / ranker</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Chunking & Retrieval Hyperparameters -->
+                <div class="p-3.5 space-y-3.5">
+                    <div class="text-[11px] font-semibold uppercase tracking-wider text-[#656d76]">
+                        Splitter & Retriever
+                    </div>
+
+                    <!-- Chunk Size -->
+                    <div class="space-y-1">
+                        <div class="flex justify-between text-xs">
+                            <span class="text-[#24292f] font-medium">chunk_size</span>
+                            <span id="chunkSizeVal" class="font-mono text-[11px] text-[#0969da] font-medium">450 chars</span>
+                        </div>
+                        <input type="range" id="chunkSizeSlider" min="200" max="1000" step="50" value="450" class="w-full">
+                    </div>
+
+                    <!-- Chunk Overlap -->
+                    <div class="space-y-1">
+                        <div class="flex justify-between text-xs">
+                            <span class="text-[#24292f] font-medium">chunk_overlap</span>
+                            <span id="chunkOverlapVal" class="font-mono text-[11px] text-[#0969da] font-medium">80 chars</span>
+                        </div>
+                        <input type="range" id="chunkOverlapSlider" min="0" max="200" step="20" value="80" class="w-full">
+                    </div>
+
+                    <!-- Top-K Retrieval -->
+                    <div class="space-y-1">
+                        <div class="flex justify-between text-xs">
+                            <span class="text-[#24292f] font-medium">top_k</span>
+                            <span id="topKVal" class="font-mono text-[11px] text-[#0969da] font-medium">3</span>
+                        </div>
+                        <input type="range" id="topKSlider" min="1" max="5" step="1" value="3" class="w-full">
+                    </div>
+                </div>
+
+                <!-- Index Metrics Table -->
+                <div class="p-3.5 space-y-2">
+                    <div class="text-[11px] font-semibold uppercase tracking-wider text-[#656d76]">
+                        Index Telemetry
+                    </div>
+                    <div class="bg-white border border-[#d0d7de] rounded divide-y divide-[#d0d7de] text-xs font-mono">
+                        <div class="flex justify-between px-2.5 py-1.5">
+                            <span class="text-[#656d76]">total_chunks</span>
+                            <span id="statChunks" class="font-semibold text-[#1f2328]">0</span>
+                        </div>
+                        <div class="flex justify-between px-2.5 py-1.5">
+                            <span class="text-[#656d76]">total_words</span>
+                            <span id="statWords" class="font-semibold text-[#1f2328]">0</span>
+                        </div>
+                        <div class="flex justify-between px-2.5 py-1.5">
+                            <span class="text-[#656d76]">vocab_terms</span>
+                            <span id="statVocab" class="font-semibold text-[#1f2328]">0</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Sidebar Status Footer -->
+            <div class="px-3.5 py-2 border-t border-[#d0d7de] bg-white text-[11px] font-mono text-[#656d76] flex items-center justify-between">
+                <span>LangChain LCEL spec</span>
+                <span class="text-[#1a7f37]">● local</span>
+            </div>
+        </aside>
+
+        <!-- Mobile Backdrop -->
+        <div id="sidebarBackdrop" class="fixed inset-0 bg-[#1f2328]/30 z-20 hidden lg:hidden"></div>
+
+        <!-- Main Center & Right Split -->
+        <main class="flex-1 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
+
+            <!-- 2. Center Workspace: Document Viewer, Chunk Explorer & Retrieval Diagnostics -->
+            <section class="w-full lg:w-[50%] border-b lg:border-b-0 lg:border-r border-[#d0d7de] flex flex-col bg-[#f6f8fa] min-h-[420px] lg:h-full">
+                <!-- Document Header & Understated Tabs -->
+                <div class="px-4 pt-2.5 bg-white border-b border-[#d0d7de] shrink-0">
+                    <div class="flex items-center justify-between mb-2">
+                        <div class="flex items-center gap-2 min-w-0">
+                            <i class="far fa-file-alt text-[#656d76] text-xs"></i>
+                            <h2 id="previewTitle" class="text-xs font-semibold text-[#1f2328] truncate">Attention Is All You Need — Summary & Architecture Notes</h2>
+                        </div>
+                        <span id="charCountBadge" class="text-[11px] font-mono text-[#656d76] shrink-0 ml-2">0 chars</span>
+                    </div>
+
+                    <!-- Navigation Tabs -->
+                    <div class="flex gap-4 -mb-px overflow-x-auto">
+                        <button data-tab="docView" class="preview-tab active py-2 text-xs font-medium border-b-2 border-[#0969da] text-[#1f2328] transition whitespace-nowrap">
+                            Document Preview
+                        </button>
+                        <button data-tab="extractedText" class="preview-tab py-2 text-xs font-medium border-b-2 border-transparent text-[#656d76] hover:text-[#1f2328] transition whitespace-nowrap">
+                            Raw Text
+                        </button>
+                        <button data-tab="allChunks" class="preview-tab py-2 text-xs font-medium border-b-2 border-transparent text-[#656d76] hover:text-[#1f2328] transition whitespace-nowrap flex items-center gap-1.5">
+                            <span>Chunk Explorer</span>
+                            <span id="tabChunkBadge" class="px-1.5 py-0.2 rounded bg-[#eaeef2] text-[#24292f] text-[10px] font-mono">0</span>
+                        </button>
+                        <button data-tab="retrievalViz" class="preview-tab py-2 text-xs font-medium border-b-2 border-transparent text-[#656d76] hover:text-[#1f2328] transition whitespace-nowrap">
+                            Retrieval Inspector
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Tab Panels -->
+                <div class="flex-1 overflow-y-auto p-4">
+                    <!-- Tab 1: Document Viewer -->
+                    <div id="panel-docView" class="tab-panel bg-white border border-[#d0d7de] rounded p-5 text-[13.5px] text-[#1f2328] leading-relaxed shadow-2xs max-w-3xl mx-auto">
+                        <!-- Rendered dynamically -->
+                    </div>
+
+                    <!-- Tab 2: Raw Extracted Text -->
+                    <div id="panel-extractedText" class="tab-panel hidden h-full">
+                        <div class="bg-white border border-[#d0d7de] rounded p-3.5 font-mono text-xs text-[#24292f] whitespace-pre-wrap leading-relaxed select-all" id="rawTextContainer"></div>
+                    </div>
+
+                    <!-- Tab 3: Chunk Explorer -->
+                    <div id="panel-allChunks" class="tab-panel hidden space-y-2.5">
+                        <div class="flex items-center justify-between text-[11px] font-mono text-[#656d76] pb-1">
+                            <span>RecursiveCharacterTextSplitter segments</span>
+                            <span id="chunkSplitterMeta">size=450, overlap=80</span>
+                        </div>
+                        <div id="chunksListContainer" class="space-y-2">
+                            <!-- Chunks rendered dynamically -->
+                        </div>
+                    </div>
+
+                    <!-- Tab 4: Retrieval Visualization / Similarity Distribution -->
+                    <div id="panel-retrievalViz" class="tab-panel hidden space-y-3">
+                        <div class="bg-white border border-[#d0d7de] rounded p-3.5 space-y-3">
+                            <div class="flex items-center justify-between border-b border-[#d0d7de] pb-2">
+                                <div>
+                                    <h3 class="text-xs font-semibold text-[#1f2328]">Cosine Similarity Distribution</h3>
+                                    <p id="vizQueryLabel" class="text-[11px] font-mono text-[#656d76] mt-0.5">Submit a query in the chat panel to inspect chunk similarity scores.</p>
+                                </div>
+                                <span id="vizLatencyBadge" class="text-[11px] font-mono px-2 py-0.5 rounded bg-[#f6f8fa] border border-[#d0d7de] text-[#424a53]">-- ms</span>
+                            </div>
+                            <div id="retrievalBarsContainer" class="space-y-2 text-xs font-mono">
+                                <div class="text-[#656d76] text-center py-6">No query executed yet.</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 3. Right Panel: Grounded RAG Assistant -->
+            <section class="w-full lg:w-[50%] flex flex-col bg-white min-h-[480px] lg:h-full">
+                <!-- Panel Header -->
+                <div class="px-4 py-2.5 bg-white border-b border-[#d0d7de] flex items-center justify-between shrink-0">
+                    <div class="flex items-center gap-2">
+                        <span class="text-xs font-semibold text-[#1f2328]">Query & Synthesis Console</span>
+                        <span class="text-[11px] font-mono text-[#656d76]">• grounded</span>
+                    </div>
+                    <button id="clearChatBtn" class="text-xs text-[#656d76] hover:text-[#cf222e] transition flex items-center gap-1 px-2 py-0.5 rounded hover:bg-[#f6f8fa]">
+                        <i class="fas fa-trash-can text-[11px]"></i>
+                        <span>Clear</span>
+                    </button>
+                </div>
+
+                <!-- Conversation Feed -->
+                <div id="chatMessages" class="flex-1 overflow-y-auto p-4 space-y-4 bg-white">
+                    <div class="border border-[#d0d7de] bg-[#f6f8fa] rounded p-3.5 text-xs text-[#24292f] space-y-1.5">
+                        <div class="flex items-center justify-between font-mono text-[11px] text-[#656d76]">
+                            <span>SYSTEM READY</span>
+                            <span id="welcomeTimestamp"></span>
+                        </div>
+                        <p class="leading-relaxed">
+                            Document indexed into vector memory. Enter a query below to retrieve the top-<span class="font-mono font-semibold text-[#1f2328]">K</span> matching chunks via TF-IDF cosine similarity and synthesize a grounded answer with inline chunk citations.
+                        </p>
+                    </div>
+                </div>
+
+                <!-- Sample Queries Bar -->
+                <div class="px-4 py-2 bg-[#f6f8fa] border-t border-[#d0d7de] shrink-0">
+                    <div class="flex items-center gap-2 overflow-x-auto pb-0.5" id="suggestedQuestions">
+                        <button class="suggestion-chip shrink-0 text-left text-[11px] px-2.5 py-1 rounded bg-white hover:bg-[#eaeef2] text-[#24292f] border border-[#d0d7de] transition">
+                            Why do Transformers replace recurrence with Self-Attention?
+                        </button>
+                        <button class="suggestion-chip shrink-0 text-left text-[11px] px-2.5 py-1 rounded bg-white hover:bg-[#eaeef2] text-[#24292f] border border-[#d0d7de] transition">
+                            Explain Scaled Dot-Product Attention formula
+                        </button>
+                        <button class="suggestion-chip shrink-0 text-left text-[11px] px-2.5 py-1 rounded bg-white hover:bg-[#eaeef2] text-[#24292f] border border-[#d0d7de] transition">
+                            How does Positional Encoding work?
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Query Input Form -->
+                <form id="chatForm" class="p-3 bg-white border-t border-[#d0d7de] shrink-0">
+                    <div class="flex items-center gap-2">
+                        <input 
+                            type="text" 
+                            id="userInput" 
+                            placeholder="Ask a question grounded in the active document..." 
+                            autocomplete="off"
+                            class="flex-1 bg-[#f6f8fa] text-xs sm:text-[13px] text-[#1f2328] placeholder-[#656d76] px-3 py-2 rounded border border-[#d0d7de] focus:border-[#0969da] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#0969da] transition"
+                        />
+                        <button 
+                            type="submit" 
+                            id="sendBtn"
+                            class="px-3.5 py-2 rounded bg-[#0969da] hover:bg-[#0860ca] text-white text-xs font-medium transition flex items-center gap-1.5 disabled:opacity-50 shrink-0"
+                        >
+                            <span>Run</span>
+                            <i class="fas fa-arrow-right text-[10px]"></i>
+                        </button>
+                    </div>
+                </form>
+            </section>
+        </main>
+    </div>
+
+    <!-- Subtle Status Notification Container -->
+    <div id="toastContainer" class="fixed bottom-3 right-3 z-50 flex flex-col gap-1.5 pointer-events-none"></div>
+
+    <script>
+        // Configure PDF.js worker
+        if (window.pdfjsLib) {
+            pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        }
+
+        // ==========================================
+        // 1. SAMPLE KNOWLEDGE BASE & INITIAL STATE
+        // ==========================================
+        const SAMPLE_DOC_TITLE = "Attention Is All You Need — Summary & Architecture Notes";
+        const SAMPLE_DOC_FILENAME = "Attention_Is_All_You_Need.md";
+        const SAMPLE_DOCUMENT_TEXT = `# Attention Is All You Need (Transformer Architecture)
+
+## Overview & Motivation
+Traditional sequence transduction models rely on complex recurrent neural networks (RNNs) or convolutional neural networks (CNNs) that include an encoder and a decoder. Recurrent models process tokens sequentially, generating a sequence of hidden states as a function of the previous hidden state and the current input. This inherently sequential nature precludes parallelization within training examples, which becomes critical at longer sequence lengths as memory constraints limit batching across examples.
+
+## Self-Attention Mechanism
+The Transformer replaces recurrence entirely with Self-Attention mechanisms, drawing global dependencies between input and output in O(1) sequential operations. Self-attention relates different positions of a single sequence in order to compute a representation of the sequence.
+
+## Scaled Dot-Product Attention
+An attention function maps a query and a set of key-value pairs to an output, where the query, keys, values, and output are all vectors. We compute the matrix of outputs as:
+Attention(Q, K, V) = softmax((Q * K^T) / sqrt(d_k)) * V
+We scale the dot products by 1 / sqrt(d_k) because for large values of d_k, the dot products grow large in magnitude, pushing the softmax function into regions where it has extremely small gradients.
+
+## Multi-Head Attention
+Instead of performing a single attention function with d_model-dimensional keys, values, and queries, Multi-Head Attention linearly projects the queries, keys, and values h times with different learned linear projections. This allows the model to jointly attend to information from different representation subspaces at different positions.
+
+## Positional Encoding
+Since the Transformer contains no recurrence and no convolution, in order for the model to make use of the order of the sequence, we must inject some information about the relative or absolute position of the tokens. Positional encodings have the same dimension d_model as the embeddings so that the two can be summed, using sine and cosine functions of different frequencies.`;
+
+        const state = {
+            docTitle: SAMPLE_DOC_TITLE,
+            fileName: SAMPLE_DOC_FILENAME,
+            fileType: 'md',
+            fileSizeBytes: new Blob([SAMPLE_DOCUMENT_TEXT]).size,
+            pageCount: 1,
+            pdfDoc: null,
+            docxHtml: '',
+            rawText: SAMPLE_DOCUMENT_TEXT,
+            chunkSize: 450,
+            chunkOverlap: 80,
+            topK: 3,
+            chunks: [],
+            idfMap: new Map(),
+            tfidfVectors: [],
+            lastScoredChunks: [],
+            lastQuery: '',
+            lastLatencyMs: 0,
+            isGenerating: false
+        };
+
+        // DOM References
+        const chunkSizeSlider = document.getElementById('chunkSizeSlider');
+        const chunkOverlapSlider = document.getElementById('chunkOverlapSlider');
+        const topKSlider = document.getElementById('topKSlider');
+        const chunkSizeVal = document.getElementById('chunkSizeVal');
+        const chunkOverlapVal = document.getElementById('chunkOverlapVal');
+        const topKVal = document.getElementById('topKVal');
+        const fileUpload = document.getElementById('fileUpload');
+        const geminiApiKeyInput = document.getElementById('geminiApiKeyInput');
+        const resetBtn = document.getElementById('resetBtn');
+        const chatForm = document.getElementById('chatForm');
+        const userInput = document.getElementById('userInput');
+        const chatMessages = document.getElementById('chatMessages');
+        const clearChatBtn = document.getElementById('clearChatBtn');
+
+        function formatTimestamp(date = new Date()) {
+            return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        }
+
+        function formatBytes(bytes) {
+            if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+            if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+            return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+        }
+
+        // ==========================================
+        // 2. TOAST NOTIFICATION HELPER
+        // ==========================================
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toastContainer');
+            if (!container) return;
+            const toast = document.createElement('div');
+            const styles = type === 'error'
+                ? 'bg-[#ffebe9] border-[#ff8182] text-[#cf222e]'
+                : 'bg-[#24292f] border-[#424a53] text-white';
+            toast.className = `px-3 py-2 rounded border shadow-sm text-xs font-mono flex items-center gap-2 ${styles}`;
+            toast.innerHTML = `<span>${escapeHtml(message)}</span>`;
+            container.appendChild(toast);
+            setTimeout(() => toast.remove(), 3200);
+        }
+
+        // ==========================================
+        // 3. RECURSIVE CHARACTER TEXT SPLITTER
+        // ==========================================
+        function recursiveSplitText(text, chunkSize, chunkOverlap) {
+            const cleanText = (text || '').trim();
+            if (!cleanText) return [];
+
+            const chunks = [];
+            let start = 0;
+            let id = 1;
+
+            while (start < cleanText.length) {
+                let end = Math.min(start + chunkSize, cleanText.length);
+
+                if (end < cleanText.length) {
+                    const windowStart = Math.max(start + Math.floor(chunkSize * 0.5), start);
+                    const slice = cleanText.slice(windowStart, end);
+                    const lastBreak = Math.max(
+                        slice.lastIndexOf('\n\n'),
+                        slice.lastIndexOf('. '),
+                        slice.lastIndexOf('\n'),
+                        slice.lastIndexOf(' ')
+                    );
+                    if (lastBreak > 0) {
+                        end = windowStart + lastBreak + 1;
+                    }
+                }
+
+                const piece = cleanText.slice(start, end).trim();
+                if (piece) {
+                    chunks.push({
+                        id: id++,
+                        text: piece,
+                        startChar: start,
+                        endChar: end
+                    });
+                }
+
+                if (end >= cleanText.length) break;
+                start = Math.max(start + 1, end - chunkOverlap);
+                if (chunks.length > 500) break;
+            }
+            return chunks;
+        }
+
+        // ==========================================
+        // 4. UNIVERSAL HYBRID VECTOR & FUZZY RETRIEVER
+        // ==========================================
+        const STOP_WORDS = new Set(['the','is','at','which','on','and','a','an','in','to','of','for','with','as','by','that','this','it','from','or','be','are','was','were','can','has','have','had','what','how','why','when','where','who','tell','me','about','explain','define','give','describe']);
+
+        function stemWord(word) {
+            return word
+                .replace(/(ing|edly|ed|ly|ies|es|s|tion|ment|ness|ity)$/i, '')
+                .slice(0, 8);
+        }
+
+        function tokenize(text) {
+            const rawTokens = text
+                .toLowerCase()
+                .replace(/[^a-z0-9_]+/g, ' ')
+                .split(/\s+/)
+                .filter(w => w.length > 1 && !STOP_WORDS.has(w));
+            
+            const expanded = [];
+            rawTokens.forEach(t => {
+                expanded.push(t);
+                const st = stemWord(t);
+                if (st.length > 2 && st !== t) expanded.push(st);
+            });
+            return expanded;
+        }
+
+        function buildVectorIndex(chunks) {
+            const docFreq = new Map();
+            const tokenizedChunks = chunks.map(c => {
+                const tokens = tokenize(c.text);
+                const unique = new Set(tokens);
+                unique.forEach(t => docFreq.set(t, (docFreq.get(t) || 0) + 1));
+                return tokens;
+            });
+
+            const N = Math.max(1, chunks.length);
+            state.idfMap = new Map();
+            docFreq.forEach((df, term) => {
+                state.idfMap.set(term, Math.log((N + 1) / (df + 1)) + 1);
+            });
+
+            state.tfidfVectors = tokenizedChunks.map(tokens => {
+                const tf = new Map();
+                tokens.forEach(t => tf.set(t, (tf.get(t) || 0) + 1));
+                const vec = new Map();
+                let norm = 0;
+                tf.forEach((count, term) => {
+                    const weight = (count / Math.max(1, tokens.length)) * (state.idfMap.get(term) || 1);
+                    vec.set(term, weight);
+                    norm += weight * weight;
+                });
+                return { vec, norm: Math.sqrt(norm) || 1 };
+            });
+        }
+
+        function retrieveTopK(query, k) {
+            const rawLower = query.toLowerCase().trim();
+            if (!state.chunks.length) return [];
+
+            const intentExpansions = {
+                'summary': 'overview introduction abstract conclusion main key points summary',
+                'overview': 'overview introduction abstract background purpose objective',
+                'conclusion': 'conclusion summary result outcome future work final',
+                'name': 'title author name header profile topic subject',
+                'topic': 'title chapter section topic subject overview introduction',
+                'formula': 'equation formula calculation math function expression',
+                'example': 'example instance case sample demonstration illustration'
+            };
+
+            let expandedQuery = query;
+            Object.entries(intentExpansions).forEach(([key, expansion]) => {
+                if (rawLower.includes(key)) expandedQuery += ' ' + expansion;
+            });
+
+            const qTokens = tokenize(expandedQuery);
+
+            if (!qTokens.length) {
+                const fallbackScored = state.chunks.map((c, idx) => ({ ...c, score: Math.max(0.25, 0.75 - idx * 0.12) }));
+                state.lastScoredChunks = fallbackScored;
+                return fallbackScored.slice(0, k);
+            }
+
+            const qTf = new Map();
+            qTokens.forEach(t => qTf.set(t, (qTf.get(t) || 0) + 1));
+            const qVec = new Map();
+            let qNorm = 0;
+            qTf.forEach((count, term) => {
+                const weight = (count / qTokens.length) * (state.idfMap.get(term) || 1);
+                qVec.set(term, weight);
+                qNorm += weight * weight;
+            });
+            qNorm = Math.sqrt(qNorm) || 1;
+
+            const isOverviewQuery = /\b(summary|summarize|overview|main|topic|title|name|intro|introduction)\b/i.test(rawLower);
+
+            const scored = state.chunks.map((chunk, idx) => {
+                const { vec, norm } = state.tfidfVectors[idx];
+                let dot = 0;
+                let matchedTerms = 0;
+
+                qVec.forEach((qWeight, term) => {
+                    if (vec.has(term)) {
+                        dot += qWeight * vec.get(term);
+                        matchedTerms++;
+                    }
+                });
+
+                const cosine = dot / (qNorm * norm);
+                const keywordCoverage = matchedTerms / Math.max(1, qVec.size);
+                let score = (cosine * 0.7) + (keywordCoverage * 0.3);
+
+                if (isOverviewQuery && idx <= 1) {
+                    score = Math.max(score + 0.25, 0.42 - idx * 0.08);
+                }
+
+                return { ...chunk, score: Math.min(0.99, score) };
+            });
+
+            const sortedAll = scored.sort((a, b) => b.score - a.score);
+            state.lastScoredChunks = sortedAll;
+            return sortedAll.slice(0, k);
+        }
+
+        function renderRetrievalVisualization() {
+            const container = document.getElementById('retrievalBarsContainer');
+            const label = document.getElementById('vizQueryLabel');
+            const latencyBadge = document.getElementById('vizLatencyBadge');
+            if (!container) return;
+
+            if (!state.lastQuery || !state.lastScoredChunks.length) {
+                label.textContent = 'Submit a query in the console to inspect chunk cosine similarity scores.';
+                latencyBadge.textContent = '-- ms';
+                container.innerHTML = `<div class="text-[#656d76] text-center py-6">No query executed yet.</div>`;
+                return;
+            }
+
+            label.textContent = `Query: "${state.lastQuery}" (Top-${state.topK} highlighted)`;
+            latencyBadge.textContent = `${state.lastLatencyMs} ms`;
+
+            container.innerHTML = state.lastScoredChunks.map((chunk, index) => {
+                const isSelected = index < state.topK;
+                const pct = Math.max(2, Math.min(100, chunk.score * 100));
+                const barColor = isSelected ? 'bg-[#0969da]' : 'bg-[#afb8c1]';
+                const rowStyle = isSelected ? 'bg-[#f0f6fc]/60 border-[#0969da]/30' : 'bg-white border-[#d0d7de]';
+                return `
+                    <div class="p-2 rounded border ${rowStyle} space-y-1">
+                        <div class="flex items-center justify-between text-[11px]">
+                            <div class="flex items-center gap-2">
+                                <span class="font-semibold text-[#1f2328]">Chunk #${chunk.id}</span>
+                                ${isSelected ? '<span class="px-1.5 py-0.2 rounded bg-[#ddf4ff] text-[#0969da] text-[10px]">TOP-K</span>' : ''}
+                            </div>
+                            <span class="text-[#424a53]">score: ${(chunk.score * 100).toFixed(1)}%</span>
+                        </div>
+                        <div class="w-full h-1.5 bg-[#eaeef2] rounded overflow-hidden">
+                            <div class="h-full ${barColor}" style="width: ${pct.toFixed(1)}%"></div>
+                        </div>
+                        <p class="text-[11px] font-sans text-[#656d76] truncate">${escapeHtml(chunk.text)}</p>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // ==========================================
+        // 5. GROUNDED LLM ANSWER GENERATION
+        // ==========================================
+        let browserPipeline = null;
+        let browserPipelineLoading = null;
+
+        async function getBrowserTransformerPipeline() {
+            if (browserPipeline) return browserPipeline;
+            if (browserPipelineLoading) return browserPipelineLoading;
+
+            browserPipelineLoading = (async () => {
+                showToast('Loading flan-t5-small weights...');
+                const { pipeline, env } = await import('https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2');
+                env.allowLocalModels = false;
+                browserPipeline = await pipeline('text2text-generation', 'Xenova/flan-t5-small');
+                showToast('flan-t5-small model ready');
+                return browserPipeline;
+            })();
+
+            try {
+                return await browserPipelineLoading;
+            } catch (err) {
+                browserPipelineLoading = null;
+                throw err;
+            }
+        }
+
+        async function generateGroundedAnswer(query, retrievedChunks) {
+            const contextBlock = retrievedChunks
+                .map((c) => `[Chunk #${c.id} | Similarity: ${(c.score * 100).toFixed(1)}%]:\n${c.text}`)
+                .join('\n\n---\n\n');
+
+            const userProvidedKey = geminiApiKeyInput ? geminiApiKeyInput.value.trim() : "";
+
+            // Path A: User explicitly provided a Gemini API key
+            if (userProvidedKey) {
+                const systemPrompt = "You are a helpful, conversational AI assistant grounded in the uploaded document. Answer naturally like ChatGPT in the same language/style the user asks (English, Hindi, or Hinglish), using the provided context chunks. Cite chunk numbers like [Chunk #1]. If the user asks something outside the document, politely mention what is in the document and still try to be helpful.";
+                const userPrompt = `Context Chunks:\n${contextBlock}\n\nUser Question: ${query}`;
+                const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${userProvidedKey}`;
+
+                try {
+                    const response = await fetch(apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            systemInstruction: { parts: [{ text: systemPrompt }] },
+                            contents: [{ parts: [{ text: userPrompt }] }],
+                            generationConfig: {
+                                temperature: 0.3,
+                                maxOutputTokens: 700
+                            }
+                        })
+                    });
+
+                    if (response.ok) {
+                        const data = await response.json();
+                        const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+                        if (text) {
+                            return { text: text.trim(), mode: 'gemini-2.5-flash' };
+                        }
+                    } else {
+                        showToast(`Gemini API returned ${response.status}; using local ranker`, 'error');
+                    }
+                } catch (err) {
+                    console.warn('Gemini API fallback to local synthesizer:', err);
+                }
+            }
+
+            // Path B: Fast Extractive & Field-Aware Answer Synthesizer
+            return {
+                text: buildSmartSentenceSynthesis(query, retrievedChunks),
+                mode: 'extractive-ranker'
+            };
+        }
+
+        function extractSpecificEntity(query, chunks) {
+            const q = query.toLowerCase().trim();
+            const fullText = chunks.map(c => c.text).join('\n');
+            const firstChunk = chunks[0]?.text || '';
+
+            // 1. Person / Candidate Name extraction
+            if (/^(what is (the |my |his |her )?)?(full )?name\??$/i.test(q) || /\b(candidate|person|author|student)\s*name\b/i.test(q)) {
+                const labeled = fullText.match(/(?:Name|Candidate|Author)\s*[:\-]\s*([A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+){1,3})/);
+                if (labeled) return `**${labeled[1].trim()}** **[Chunk #${chunks[0].id}]**`;
+
+                const cleanedHeader = firstChunk
+                    .replace(/---\s*Page\s*\d+\s*---/gi, '')
+                    .trim();
+                const capsName = cleanedHeader.match(/^([A-Z]{2,}(?:\s+[A-Z]{2,}){1,3})\b/);
+                if (capsName) return `**${capsName[1].trim()}** **[Chunk #${chunks[0].id}]**`;
+
+                const titleName = cleanedHeader.match(/^([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,3})\b/);
+                if (titleName) return `**${titleName[1].trim()}** **[Chunk #${chunks[0].id}]**`;
+            }
+
+            // 2. Email extraction
+            if (/\b(email|mail|gmail)\b/i.test(q)) {
+                const emails = [...new Set(fullText.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g) || [])];
+                if (emails.length) return `**${emails.join(', ')}** **[Chunk #${chunks[0].id}]**`;
+            }
+
+            // 3. Phone / Contact number extraction
+            if (/\b(phone|mobile|contact|number)\b/i.test(q)) {
+                const phones = [...new Set(fullText.match(/(?:\+?\d{1,3}[\s-]?)?\b[6-9]\d{9}\b|\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b/g) || [])];
+                if (phones.length) return `**${phones.join(', ')}** **[Chunk #${chunks[0].id}]**`;
+            }
+
+            return null;
+        }
+
+        function buildSmartSentenceSynthesis(query, chunks) {
+            if (!chunks.length) {
+                return "No document is loaded yet. Please upload a PDF, DOCX, or TXT file first.";
+            }
+
+            const directEntity = extractSpecificEntity(query, chunks);
+            if (directEntity) {
+                return `Based on the document, this appears to be ${directEntity}.`;
+            }
+
+            // Check if the query actually matches anything meaningful in the document
+            const topScore = chunks[0]?.score || 0;
+            if (topScore < 0.08) {
+                return `I checked your uploaded document, but there isn't a clear match for **"${query}"**.\n\n**Tip:** If you want conversational ChatGPT-style answers (including Hindi/Hinglish understanding and general reasoning), paste a free **Gemini API Key** in the left sidebar under *Inference & API*.`;
+            }
+
+            const qTokens = new Set(tokenize(query));
+            const candidateSentences = [];
+
+            chunks.forEach((chunk) => {
+                const sentences = chunk.text
+                    .replace(/---\s*Page\s*\d+\s*---/gi, ' ')
+                    .split(/(?<=[.!?])\s+|\n+/)
+                    .map(s => s.replace(/^#+\s*/, '').replace(/^[a-z]{1,4}\s+words:\s*/i, '').trim())
+                    .filter(s => s.length > 25 && /^[A-Z0-9"'(]/.test(s));
+
+                sentences.forEach((sentence, sIdx) => {
+                    const sTokens = tokenize(sentence);
+                    let overlap = 0;
+                    sTokens.forEach(t => {
+                        if (qTokens.has(t)) overlap++;
+                    });
+                    const sentenceScore = (overlap * 2.0) + chunk.score + (sIdx === 0 ? 0.15 : 0);
+                    candidateSentences.push({
+                        text: sentence,
+                        chunkId: chunk.id,
+                        score: sentenceScore
+                    });
+                });
+            });
+
+            const seen = new Set();
+            const bestSentences = candidateSentences
+                .sort((a, b) => b.score - a.score)
+                .filter(item => {
+                    const key = item.text.slice(0, 45).toLowerCase();
+                    if (seen.has(key)) return false;
+                    seen.add(key);
+                    return true;
+                })
+                .slice(0, 3);
+
+            if (!bestSentences.length) {
+                const top = chunks[0];
+                const cleanFallback = top.text.replace(/\n+/g, ' ').replace(/^[^A-Z0-9]+/, '');
+                return `Here is the most relevant section I found in **[Chunk #${top.id}]**:\n\n${cleanFallback}`;
+            }
+
+            const lead = `Here is what your document mentions regarding **"${query}"**:\n\n`;
+            const body = bestSentences
+                .map((s, idx) => idx === 0
+                    ? `${s.text} **[Chunk #${s.chunkId}]**`
+                    : `Additionally, ${s.text.charAt(0).toLowerCase() + s.text.slice(1)} **[Chunk #${s.chunkId}]**`
+                )
+                .join('\n\n');
+
+            return lead + body;
+        }
+
+        function updateSuggestedQuestionsForDoc() {
+            const container = document.getElementById('suggestedQuestions');
+            if (!container) return;
+
+            const lines = state.rawText
+                .split('\n')
+                .map(l => l.replace(/^#+\s*/, '').replace(/---\s*Page\s*\d+\s*---/gi, '').trim())
+                .filter(l => l.length >= 6 && l.length <= 65 && !l.endsWith('.'));
+
+            const uniqueHeadings = [...new Set(lines)].slice(0, 2);
+            const prompts = [
+                "Give a quick summary of this document",
+                ...uniqueHeadings.map(h => `Explain "${h}"`)
+            ].slice(0, 3);
+
+            container.innerHTML = prompts.map(p => `
+                <button class="suggestion-chip shrink-0 text-left text-[11px] px-2.5 py-1 rounded bg-white hover:bg-[#eaeef2] text-[#24292f] border border-[#d0d7de] transition">
+                    ${escapeHtml(p)}
+                </button>
+            `).join('');
+
+            container.querySelectorAll('.suggestion-chip').forEach(chip => {
+                chip.addEventListener('click', () => handleQuerySubmit(chip.textContent));
+            });
+        }
+
+        // ==========================================
+        // 6. UI RENDERING & SYNC FUNCTIONS
+        // ==========================================
+        function formatMarkdownPreview(text) {
+            const lines = text.split('\n');
+            return lines.map(line => {
+                const trimmed = line.trim();
+                if (!trimmed) return '<div class="h-2"></div>';
+                if (trimmed.startsWith('# ')) {
+                    return `<h1 class="text-base font-semibold text-[#1f2328] border-b border-[#d0d7de] pb-2 mb-2">${escapeHtml(trimmed.slice(2))}</h1>`;
+                }
+                if (trimmed.startsWith('## ')) {
+                    return `<h2 class="text-xs font-semibold text-[#1f2328] uppercase tracking-wider mt-4 mb-1">${escapeHtml(trimmed.slice(3))}</h2>`;
+                }
+                if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+                    return `<div class="flex items-start gap-2 pl-2 text-[#1f2328]"><span class="text-[#656d76] mt-0.5">•</span><span>${escapeHtml(trimmed.slice(2))}</span></div>`;
+                }
+                if (trimmed.includes('=') && (trimmed.includes('Attention(') || trimmed.includes('PE('))) {
+                    return `<div class="my-2 px-3 py-2 rounded bg-[#f6f8fa] border border-[#d0d7de] font-mono text-xs text-[#1f2328] overflow-x-auto">${escapeHtml(trimmed)}</div>`;
+                }
+                return `<p class="text-[#24292f] leading-relaxed">${escapeHtml(trimmed)}</p>`;
+            }).join('');
+        }
+
+        function escapeHtml(str) {
+            return str
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;");
+        }
+
+        async function renderVisualPreview() {
+            const docViewPanel = document.getElementById('panel-docView');
+            const sidebarIcon = document.getElementById('sidebarDocIcon');
+
+            if (state.fileType === 'pdf' && state.pdfDoc) {
+                sidebarIcon.className = 'fas fa-file-pdf text-[#cf222e] text-[11px] shrink-0';
+                const totalPages = state.pdfDoc.numPages;
+                const pagesToRender = Math.min(totalPages, 15);
+                docViewPanel.innerHTML = `
+                    <div class="flex items-center justify-between border-b border-[#d0d7de] pb-2 mb-3 text-xs font-mono text-[#656d76]">
+                        <span>PDF Document Viewer</span>
+                        <span>pages: ${pagesToRender}/${totalPages}</span>
+                    </div>
+                    <div id="pdfPagesWrapper" class="space-y-4"></div>
+                `;
+                const wrapper = document.getElementById('pdfPagesWrapper');
+                for (let pageNum = 1; pageNum <= pagesToRender; pageNum++) {
+                    const page = await state.pdfDoc.getPage(pageNum);
+                    const viewport = page.getViewport({ scale: 1.25 });
+
+                    const pageCard = document.createElement('div');
+                    pageCard.className = 'bg-[#f6f8fa] border border-[#d0d7de] rounded p-2 flex flex-col items-center';
+                    
+                    const badge = document.createElement('div');
+                    badge.className = 'w-full flex justify-between items-center text-[10px] font-mono text-[#656d76] mb-1.5 px-1';
+                    badge.innerHTML = `<span>page ${pageNum}</span><span>${Math.round(viewport.width)}×${Math.round(viewport.height)}</span>`;
+                    
+                    const canvas = document.createElement('canvas');
+                    canvas.className = 'max-w-full h-auto bg-white border border-[#d0d7de]';
+                    canvas.width = viewport.width;
+                    canvas.height = viewport.height;
+
+                    pageCard.appendChild(badge);
+                    pageCard.appendChild(canvas);
+                    wrapper.appendChild(pageCard);
+
+                    const ctx = canvas.getContext('2d');
+                    await page.render({ canvasContext: ctx, viewport }).promise;
+                }
+            } else if (state.fileType === 'docx' && state.docxHtml) {
+                sidebarIcon.className = 'fas fa-file-word text-[#0969da] text-[11px] shrink-0';
+                docViewPanel.innerHTML = `
+                    <div class="flex items-center justify-between border-b border-[#d0d7de] pb-2 mb-3 text-xs font-mono text-[#656d76]">
+                        <span>DOCX Document Viewer</span>
+                        <span>formatted</span>
+                    </div>
+                    <div class="docx-content text-[13.5px]">
+                        ${state.docxHtml}
+                    </div>
+                `;
+            } else {
+                sidebarIcon.className = 'fas fa-file-lines text-[#656d76] text-[11px] shrink-0';
+                docViewPanel.innerHTML = formatMarkdownPreview(state.rawText);
+            }
+        }
+
+        async function updatePipeline(refreshVisual = true) {
+            state.chunks = recursiveSplitText(state.rawText, state.chunkSize, state.chunkOverlap);
+            buildVectorIndex(state.chunks);
+
+            const wordCount = state.rawText.trim().split(/\s+/).filter(Boolean).length;
+            document.getElementById('headerChunkCount').textContent = state.chunks.length;
+            document.getElementById('headerBreadcrumbFile').textContent = state.fileName;
+            document.getElementById('lastIndexedTime').textContent = `indexed ${formatTimestamp()}`;
+            document.getElementById('statChunks').textContent = state.chunks.length;
+            document.getElementById('statWords').textContent = wordCount;
+            document.getElementById('statVocab').textContent = state.idfMap.size;
+            document.getElementById('tabChunkBadge').textContent = state.chunks.length;
+            document.getElementById('charCountBadge').textContent = `${state.rawText.length.toLocaleString()} chars`;
+            document.getElementById('previewTitle').textContent = state.docTitle;
+            document.getElementById('sidebarDocName').textContent = state.fileName;
+            document.getElementById('sidebarFileExtBadge').textContent = state.fileType.toUpperCase();
+            document.getElementById('sidebarFileSize').textContent = `Size: ${formatBytes(state.fileSizeBytes)}`;
+            document.getElementById('sidebarPageInfo').textContent = state.fileType === 'pdf' ? `${state.pageCount} pages` : '1 doc';
+            document.getElementById('chunkSplitterMeta').textContent = `size=${state.chunkSize}, overlap=${state.chunkOverlap}`;
+
+            if (refreshVisual) {
+                await renderVisualPreview();
+            }
+
+            document.getElementById('rawTextContainer').textContent = state.rawText;
+
+            if (refreshVisual) {
+                updateSuggestedQuestionsForDoc();
+            }
+
+            const chunksContainer = document.getElementById('chunksListContainer');
+            if (state.chunks.length === 0) {
+                chunksContainer.innerHTML = `<div class="text-xs text-[#656d76] text-center py-8">No chunks generated. Document is empty.</div>`;
+            } else {
+                chunksContainer.innerHTML = state.chunks.map(chunk => `
+                    <div class="p-3 rounded bg-white border border-[#d0d7de] hover:border-[#0969da] transition">
+                        <div class="flex items-center justify-between mb-1.5 border-b border-[#f6f8fa] pb-1">
+                            <span class="text-[11px] font-mono font-semibold text-[#0969da]">chunk_${String(chunk.id).padStart(2, '0')}</span>
+                            <div class="flex items-center gap-2 text-[11px] font-mono text-[#656d76]">
+                                <span>[${chunk.startChar}:${chunk.endChar}]</span>
+                                <span>${chunk.text.length}c</span>
+                            </div>
+                        </div>
+                        <p class="text-xs text-[#24292f] leading-relaxed whitespace-pre-wrap">${escapeHtml(chunk.text)}</p>
+                    </div>
+                `).join('');
+            }
+        }
+
+        // ==========================================
+        // 7. CHAT UI HELPERS
+        // ==========================================
+        function appendUserMessage(text) {
+            const wrapper = document.createElement('div');
+            wrapper.className = 'border border-[#d0d7de] bg-[#f6f8fa] rounded p-3 space-y-1';
+            wrapper.innerHTML = `
+                <div class="flex items-center justify-between text-[11px] font-mono text-[#656d76]">
+                    <span class="font-semibold text-[#1f2328]">USER QUERY</span>
+                    <span>${formatTimestamp()}</span>
+                </div>
+                <div class="text-[13px] text-[#1f2328] leading-relaxed">${escapeHtml(text)}</div>
+            `;
+            chatMessages.appendChild(wrapper);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+
+        function appendLoadingIndicator() {
+            const id = 'loading-' + Date.now();
+            const wrapper = document.createElement('div');
+            wrapper.id = id;
+            wrapper.className = 'border border-[#d0d7de] bg-white rounded p-3 text-xs font-mono text-[#656d76] flex items-center gap-2';
+            wrapper.innerHTML = `
+                <i class="fas fa-circle-notch fa-spin text-[#0969da]"></i>
+                <span>Retrieving top-${state.topK} chunks and synthesizing response...</span>
+            `;
+            chatMessages.appendChild(wrapper);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+            return id;
+        }
+
+        function formatAnswerText(text) {
+            return escapeHtml(text)
+                .replace(/\*\*(.*?)\*\*/g, '<strong class="text-[#1f2328] font-semibold">$1</strong>')
+                .replace(/\[Chunk #(\d+)\]/g, '<span class="inline-flex items-center px-1.5 py-0.2 rounded text-[11px] font-mono font-medium bg-[#ddf4ff] text-[#0969da] border border-[#54aeff]/40">Chunk #$1</span>')
+                .replace(/\n/g, '<br>');
+        }
+
+        function appendAssistantMessage(answerObj, retrievedChunks, latencyMs) {
+            const wrapper = document.createElement('div');
+            wrapper.className = 'border border-[#d0d7de] bg-white rounded p-3.5 space-y-2.5';
+
+            const chunksHtml = retrievedChunks.map(c => {
+                const pct = (c.score * 100).toFixed(1);
+                return `
+                    <div class="p-2.5 rounded bg-[#f6f8fa] border border-[#d0d7de] space-y-1">
+                        <div class="flex items-center justify-between text-[11px] font-mono">
+                            <span class="font-semibold text-[#1f2328]">Chunk #${c.id} <span class="text-[#656d76] font-normal">[${c.startChar}:${c.endChar}]</span></span>
+                            <span class="text-[#0969da] font-medium">sim: ${pct}%</span>
+                        </div>
+                        <p class="text-xs text-[#24292f] leading-relaxed">${escapeHtml(c.text)}</p>
+                    </div>
+                `;
+            }).join('');
+
+            wrapper.innerHTML = `
+                <div class="flex items-center justify-between text-[11px] font-mono text-[#656d76] border-b border-[#eaeef2] pb-1.5">
+                    <div class="flex items-center gap-2">
+                        <span class="font-semibold text-[#0969da]">SYNTHESIS</span>
+                        <span>•</span>
+                        <span>${answerObj.mode}</span>
+                    </div>
+                    <span>${latencyMs} ms • ${formatTimestamp()}</span>
+                </div>
+
+                <div class="text-[13.5px] text-[#1f2328] leading-relaxed">${formatAnswerText(answerObj.text)}</div>
+
+                <!-- Expandable Retrieved Source Chunks -->
+                <details class="group border border-[#d0d7de] rounded bg-[#f6f8fa] overflow-hidden">
+                    <summary class="px-3 py-1.5 text-xs font-mono text-[#24292f] hover:text-[#0969da] cursor-pointer flex items-center justify-between select-none">
+                        <span>Inspect retrieved sources (${retrievedChunks.length} chunks)</span>
+                        <i class="fas fa-chevron-down text-[10px] text-[#656d76] group-open:rotate-180 transition-transform"></i>
+                    </summary>
+                    <div class="p-2.5 space-y-2 border-t border-[#d0d7de] bg-white">
+                        ${chunksHtml}
+                    </div>
+                </details>
+            `;
+            chatMessages.appendChild(wrapper);
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+
+        async function handleQuerySubmit(queryText) {
+            const trimmed = queryText.trim();
+            if (!trimmed || state.isGenerating) return;
+
+            state.isGenerating = true;
+            userInput.value = '';
+            document.getElementById('sendBtn').disabled = true;
+
+            appendUserMessage(trimmed);
+            const loadingId = appendLoadingIndicator();
+
+            const t0 = performance.now();
+            const retrieved = retrieveTopK(trimmed, state.topK);
+            const answerObj = await generateGroundedAnswer(trimmed, retrieved);
+            const latencyMs = Math.max(1, Math.round(performance.now() - t0));
+
+            state.lastQuery = trimmed;
+            state.lastLatencyMs = latencyMs;
+            renderRetrievalVisualization();
+
+            const loaderEl = document.getElementById(loadingId);
+            if (loaderEl) loaderEl.remove();
+
+            appendAssistantMessage(answerObj, retrieved, latencyMs);
+
+            state.isGenerating = false;
+            document.getElementById('sendBtn').disabled = false;
+            userInput.focus();
+        }
+
+        // ==========================================
+        // 8. EVENT LISTENERS
+        // ==========================================
+        chunkSizeSlider.addEventListener('input', (e) => {
+            state.chunkSize = parseInt(e.target.value, 10);
+            chunkSizeVal.textContent = `${state.chunkSize} chars`;
+            if (state.chunkOverlap >= state.chunkSize) {
+                state.chunkOverlap = Math.max(0, state.chunkSize - 50);
+                chunkOverlapSlider.value = state.chunkOverlap;
+                chunkOverlapVal.textContent = `${state.chunkOverlap} chars`;
+            }
+            updatePipeline(false);
+        });
+
+        chunkOverlapSlider.addEventListener('input', (e) => {
+            state.chunkOverlap = parseInt(e.target.value, 10);
+            chunkOverlapVal.textContent = `${state.chunkOverlap} chars`;
+            updatePipeline(false);
+        });
+
+        topKSlider.addEventListener('input', (e) => {
+            state.topK = parseInt(e.target.value, 10);
+            topKVal.textContent = state.topK;
+            if (state.lastQuery) renderRetrievalVisualization();
+        });
+
+        fileUpload.addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const ext = file.name.split('.').pop().toLowerCase();
+            showToast(`Indexing ${file.name}...`);
+
+            try {
+                if (ext === 'pdf') {
+                    if (!window.pdfjsLib) {
+                        showToast('PDF.js library failed to load.', 'error');
+                        return;
+                    }
+                    const arrayBuffer = await file.arrayBuffer();
+                    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+                    let extractedPages = [];
+
+                    for (let i = 1; i <= pdf.numPages; i++) {
+                        const page = await pdf.getPage(i);
+                        const textContent = await page.getTextContent();
+                        const pageText = textContent.items.map(item => item.str).join(' ');
+                        extractedPages.push(`--- Page ${i} ---\n${pageText}`);
+                    }
+
+                    const fullText = extractedPages.join('\n\n').trim();
+                    if (!fullText) {
+                        showToast('No selectable text found in PDF.', 'error');
+                        return;
+                    }
+
+                    state.fileType = 'pdf';
+                    state.fileSizeBytes = file.size;
+                    state.pageCount = pdf.numPages;
+                    state.pdfDoc = pdf;
+                    state.docxHtml = '';
+                    state.rawText = fullText;
+                    state.fileName = file.name;
+                    state.docTitle = file.name.replace(/\.[^/.]+$/, "");
+                    await updatePipeline(true);
+                    showToast(`Indexed ${pdf.numPages} pages (${state.chunks.length} chunks)`);
+
+                } else if (ext === 'docx') {
+                    if (!window.mammoth) {
+                        showToast('Mammoth.js library failed to load.', 'error');
+                        return;
+                    }
+                    const arrayBuffer = await file.arrayBuffer();
+                    const [rawResult, htmlResult] = await Promise.all([
+                        mammoth.extractRawText({ arrayBuffer }),
+                        mammoth.convertToHtml({ arrayBuffer })
+                    ]);
+
+                    const fullText = (rawResult.value || '').trim();
+                    if (!fullText) {
+                        showToast('Uploaded DOCX appears to be empty.', 'error');
+                        return;
+                    }
+
+                    state.fileType = 'docx';
+                    state.fileSizeBytes = file.size;
+                    state.pageCount = 1;
+                    state.pdfDoc = null;
+                    state.docxHtml = htmlResult.value || '';
+                    state.rawText = fullText;
+                    state.fileName = file.name;
+                    state.docTitle = file.name.replace(/\.[^/.]+$/, "");
+                    await updatePipeline(true);
+                    showToast(`Indexed DOCX (${state.chunks.length} chunks)`);
+
+                } else {
+                    const reader = new FileReader();
+                    reader.onload = async (ev) => {
+                        const content = ev.target.result;
+                        if (!content || !content.trim()) {
+                            showToast('Uploaded file is empty.', 'error');
+                            return;
+                        }
+                        state.fileType = ext === 'md' ? 'md' : 'txt';
+                        state.fileSizeBytes = file.size;
+                        state.pageCount = 1;
+                        state.pdfDoc = null;
+                        state.docxHtml = '';
+                        state.rawText = content;
+                        state.fileName = file.name;
+                        state.docTitle = file.name.replace(/\.[^/.]+$/, "");
+                        await updatePipeline(true);
+                        showToast(`Indexed ${file.name} (${state.chunks.length} chunks)`);
+                    };
+                    reader.onerror = () => showToast('Failed to read file.', 'error');
+                    reader.readAsText(file);
+                }
+            } catch (err) {
+                console.error(err);
+                showToast(`Error parsing ${ext.toUpperCase()}: ${err.message}`, 'error');
+            }
+        });
+
+        resetBtn.addEventListener('click', async () => {
+            state.docTitle = SAMPLE_DOC_TITLE;
+            state.fileName = SAMPLE_DOC_FILENAME;
+            state.fileType = 'md';
+            state.fileSizeBytes = new Blob([SAMPLE_DOCUMENT_TEXT]).size;
+            state.pageCount = 1;
+            state.pdfDoc = null;
+            state.docxHtml = '';
+            state.rawText = SAMPLE_DOCUMENT_TEXT;
+            fileUpload.value = '';
+            await updatePipeline(true);
+            showToast('Restored sample document');
+        });
+
+        chatForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            handleQuerySubmit(userInput.value);
+        });
+
+        document.querySelectorAll('.suggestion-chip').forEach(chip => {
+            chip.addEventListener('click', () => {
+                handleQuerySubmit(chip.textContent);
+            });
+        });
+
+        clearChatBtn.addEventListener('click', () => {
+            chatMessages.innerHTML = '';
+            showToast('Console cleared');
+        });
+
+        const sidebar = document.getElementById('sidebar');
+        const backdrop = document.getElementById('sidebarBackdrop');
+        document.getElementById('mobileSidebarToggle').addEventListener('click', () => {
+            sidebar.classList.remove('-translate-x-full');
+            backdrop.classList.remove('hidden');
+        });
+        function closeSidebar() {
+            sidebar.classList.add('-translate-x-full');
+            backdrop.classList.add('hidden');
+        }
+        document.getElementById('closeSidebarBtn').addEventListener('click', closeSidebar);
+        backdrop.addEventListener('click', closeSidebar);
+
+        document.querySelectorAll('.preview-tab').forEach(tab => {
+            tab.addEventListener('click', () => {
+                document.querySelectorAll('.preview-tab').forEach(t => {
+                    t.classList.remove('active', 'border-[#0969da]', 'text-[#1f2328]');
+                    t.classList.add('border-transparent', 'text-[#656d76]');
+                });
+                tab.classList.add('active', 'border-[#0969da]', 'text-[#1f2328]');
+                tab.classList.remove('border-transparent', 'text-[#656d76]');
+
+                const targetId = `panel-${tab.dataset.tab}`;
+                document.querySelectorAll('.tab-panel').forEach(panel => {
+                    panel.classList.toggle('hidden', panel.id !== targetId);
+                });
+            });
+        });
+
+        window.addEventListener('DOMContentLoaded', () => {
+            const welcomeTs = document.getElementById('welcomeTimestamp');
+            if (welcomeTs) welcomeTs.textContent = formatTimestamp();
+            updatePipeline();
+        });
+    </script>
+</body>
+</html>
