@@ -81,7 +81,10 @@ Document Parsing: PDF.js (pdfjs-dist), Mammoth.js
 Retrieval & NLP: Custom Recursive Text Splitter, Porter-style Stemmer, TF-IDF Vectorizer, Cosine Similarity
 
 LLM Integration: Google Gemini REST API (gemini-2.5-flash)
+here is live link
+https://langchian-flow-govind.vercel.app/
 
 License
 
 MIT License — feel free to use, modify, and build upon this project.
+
